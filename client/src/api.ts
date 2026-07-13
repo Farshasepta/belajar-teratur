@@ -1,3 +1,7 @@
+const BASE_URL = import.meta.env.PROD
+  ? "https://belajar-teratur-production-fc10.up.railway.app"
+  : "";
+
 const TOKEN_KEY = "bt_token";
 
 export function getToken(): string | null {
@@ -31,7 +35,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (token) headers["Authorization"] = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${BASE_URL}/api${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

@@ -1,11 +1,7 @@
 {
   "version": 2,
-  "buildCommand": "npm run build",
-  "outputDirectory": "client/dist",
-  "installCommand": "npm install && cd client && npm install",
   "framework": "vite",
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://belajar-teratur-api.railway.app/api/$1" },
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
+  "buildCommand": "npm --prefix client run build",
+  "outputDirectory": "client/dist",
+  "installCommand": "npm --prefix client install"
 }
