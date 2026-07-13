@@ -1,19 +1,13 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createClient } from "@libsql/client";
 import "dotenv/config";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const dbPath = resolve(__dirname, "..", process.env.DB_PATH || "./data/belajar-teratur.db");
-mkdirSync(dirname(dbPath), { recursive: true });
+export const db = createClient({
+  url: process.env.TURSO_DATABASE_URL!,
+  authToken: process.env.TURSO_AUTH_TOKEN!,
+});
 
-export const db = new DatabaseSync(dbPath);
-db.exec("PRAGMA journal_mode = WAL;");
-db.exec("PRAGMA foreign_keys = ON;");
-
-export function initSchema(): void {
-  db.exec(`
+export async function initSchema(): Promise<void> {
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -21,8 +15,10 @@ export function initSchema(): void {
       password_hash TEXT NOT NULL,
       photo TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
+    )
+  `);
 
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS settings (
       user_id INTEGER PRIMARY KEY,
       daily_target_minutes INTEGER NOT NULL DEFAULT 60,
@@ -33,8 +29,10 @@ export function initSchema(): void {
       focus_duration INTEGER NOT NULL DEFAULT 25,
       break_duration INTEGER NOT NULL DEFAULT 5,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
+    )
+  `);
 
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS sessions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
@@ -44,8 +42,10 @@ export function initSchema(): void {
       source TEXT NOT NULL DEFAULT 'manual',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
+    )
+  `);
 
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS challenges (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
@@ -53,8 +53,10 @@ export function initSchema(): void {
       goal_type TEXT NOT NULL,
       goal_value INTEGER NOT NULL,
       period_days INTEGER NOT NULL DEFAULT 7
-    );
+    )
+  `);
 
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS user_challenges (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
@@ -64,21 +66,20 @@ export function initSchema(): void {
       ended_at TEXT,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (challenge_id) REFERENCES challenges(id) ON DELETE CASCADE
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, started_at);
-    CREATE INDEX IF NOT EXISTS idx_user_challenges_user ON user_challenges(user_id, status);
+    )
   `);
 
-  seedChallenges();
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, started_at)`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_user_challenges_user ON user_challenges(user_id, status)`);
+
+  await seedChallenges();
 }
 
-function seedChallenges(): void {
-  const count = db.prepare("SELECT COUNT(*) AS c FROM challenges").get() as { c: number };
-  if (count.c > 0) return;
-  const insert = db.prepare(
-    `INSERT INTO challenges (title, description, goal_type, goal_value, period_days) VALUES (?, ?, ?, ?, ?)`
-  );
+async function seedChallenges(): Promise<void> {
+  const countResult = await db.execute("SELECT COUNT(*) AS c FROM challenges");
+  const count = Number(countResult.rows[0].c);
+  if (count > 0) return;
+
   const items: [string, string, string, number, number][] = [
     ["Pemanasan 7 Hari", "Belajar minimal 30 menit setiap hari selama 7 hari berturut-turut.", "daily_minutes", 30, 7],
     ["Maraton Akhir Pekan", "Kumpulkan 120 menit belajar dalam satu minggu.", "weekly_minutes", 120, 7],
@@ -86,7 +87,11 @@ function seedChallenges(): void {
     ["Fokus Sejam", "Belajar fokus 60 menit tanpa jeda dalam sehari.", "daily_minutes", 60, 1],
     ["Streak Master", "Pertahankan streak belajar 21 hari berturut-turut.", "streak_days", 21, 21],
   ];
-  for (const i of items) insert.run(...i);
-}
 
-initSchema();
+  for (const [title, description, goal_type, goal_value, period_days] of items) {
+    await db.execute({
+      sql: `INSERT INTO challenges (title, description, goal_type, goal_value, period_days) VALUES (?, ?, ?, ?, ?)`,
+      args: [title, description, goal_type, goal_value, period_days],
+    });
+  }
+}

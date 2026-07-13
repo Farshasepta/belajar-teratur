@@ -16,32 +16,32 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-router.post("/register", (req, res) => {
+router.post("/register", async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Data tidak valid." });
   const { name, email, password } = parsed.data;
 
-  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
-  if (existing) return res.status(409).json({ error: "Email sudah terdaftar." });
+  const existing = await db.execute({ sql: "SELECT id FROM users WHERE email = ?", args: [email] });
+  if (existing.rows.length > 0) return res.status(409).json({ error: "Email sudah terdaftar." });
 
   const hash = bcrypt.hashSync(password, 10);
-  const info = db
-    .prepare("INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)")
-    .run(name, email, hash);
+  const info = await db.execute({
+    sql: "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
+    args: [name, email, hash],
+  });
   const userId = Number(info.lastInsertRowid);
-  db.prepare(
-    "INSERT INTO settings (user_id) VALUES (?)"
-  ).run(userId);
+  await db.execute({ sql: "INSERT INTO settings (user_id) VALUES (?)", args: [userId] });
 
   res.status(201).json({ token: signToken(userId), user: { id: userId, name, email } });
 });
 
-router.post("/login", (req, res) => {
+router.post("/login", async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Data tidak valid." });
   const { email, password } = parsed.data;
 
-  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as
+  const result = await db.execute({ sql: "SELECT * FROM users WHERE email = ?", args: [email] });
+  const user = result.rows[0] as unknown as
     | { id: number; name: string; email: string; password_hash: string; photo: string | null }
     | undefined;
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
@@ -53,16 +53,15 @@ router.post("/login", (req, res) => {
   });
 });
 
-router.get("/me", authMiddleware, (req: AuthedRequest, res) => {
+router.get("/me", authMiddleware, async (req: AuthedRequest, res) => {
   const userId = req.userId!;
-  const user = db
-    .prepare("SELECT id, name, email, photo FROM users WHERE id = ?")
-    .get(userId) as { id: number; name: string; email: string; photo: string | null } | undefined;
+  const result = await db.execute({ sql: "SELECT id, name, email, photo FROM users WHERE id = ?", args: [userId] });
+  const user = result.rows[0] as unknown as { id: number; name: string; email: string; photo: string | null } | undefined;
   if (!user) return res.status(404).json({ error: "User tidak ditemukan." });
   res.json({ user });
 });
 
-router.put("/me", authMiddleware, (req: AuthedRequest, res) => {
+router.put("/me", authMiddleware, async (req: AuthedRequest, res) => {
   const userId = req.userId!;
   const schema = z.object({
     name: z.string().min(1).max(80).optional(),
@@ -81,10 +80,9 @@ router.put("/me", authMiddleware, (req: AuthedRequest, res) => {
   if (fields.length === 0) return res.status(400).json({ error: "Tidak ada data diubah." });
 
   values.push(userId);
-  db.prepare(`UPDATE users SET ${fields.join(", ")} WHERE id = ?`).run(...(values as (string | number)[]));
-  const user = db
-    .prepare("SELECT id, name, email, photo FROM users WHERE id = ?")
-    .get(userId) as { id: number; name: string; email: string; photo: string | null };
+  await db.execute({ sql: `UPDATE users SET ${fields.join(", ")} WHERE id = ?`, args: values });
+  const result = await db.execute({ sql: "SELECT id, name, email, photo FROM users WHERE id = ?", args: [userId] });
+  const user = result.rows[0] as unknown as { id: number; name: string; email: string; photo: string | null };
   res.json({ user });
 });
 

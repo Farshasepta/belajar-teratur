@@ -26,28 +26,27 @@ const DEFAULTS = {
   break_duration: 5,
 };
 
-function ensureRow(userId: number): Record<string, unknown> {
-  let row = db.prepare("SELECT * FROM settings WHERE user_id = ?").get(userId) as
-    | Record<string, unknown>
-    | undefined;
+async function ensureRow(userId: number): Promise<Record<string, unknown>> {
+  const result = await db.execute({ sql: "SELECT * FROM settings WHERE user_id = ?", args: [userId] });
+  let row = result.rows[0] as Record<string, unknown> | undefined;
   if (!row) {
-    db.prepare("INSERT INTO settings (user_id) VALUES (?)").run(userId);
+    await db.execute({ sql: "INSERT INTO settings (user_id) VALUES (?)", args: [userId] });
     row = DEFAULTS as unknown as Record<string, unknown>;
   }
   return row;
 }
 
-router.get("/", (req: AuthedRequest, res) => {
-  const row = ensureRow(req.userId!);
+router.get("/", async (req: AuthedRequest, res) => {
+  const row = await ensureRow(req.userId!);
   const settings = { ...DEFAULTS, ...row };
   res.json({ settings });
 });
 
-router.put("/", (req: AuthedRequest, res) => {
+router.put("/", async (req: AuthedRequest, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Data pengaturan tidak valid." });
   const data = parsed.data;
-  ensureRow(req.userId!);
+  await ensureRow(req.userId!);
 
   const assignments = Object.entries(data).map(([k, v]) => ({
     col: k,
@@ -56,10 +55,11 @@ router.put("/", (req: AuthedRequest, res) => {
   if (assignments.length === 0) return res.status(400).json({ error: "Tidak ada data diubah." });
 
   const setClause = assignments.map((a) => `${a.col} = ?`).join(", ");
-  const params = [...assignments.map((a) => a.val), req.userId!] as (string | number)[];
-  db.prepare(`UPDATE settings SET ${setClause} WHERE user_id = ?`).run(...params);
+  const params = [...assignments.map((a) => a.val), req.userId!];
+  await db.execute({ sql: `UPDATE settings SET ${setClause} WHERE user_id = ?`, args: params });
 
-  const row = db.prepare("SELECT * FROM settings WHERE user_id = ?").get(req.userId!);
+  const result = await db.execute({ sql: "SELECT * FROM settings WHERE user_id = ?", args: [req.userId!] });
+  const row = result.rows[0];
   res.json({ settings: { ...DEFAULTS, ...row } });
 });
 

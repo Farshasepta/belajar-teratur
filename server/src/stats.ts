@@ -11,22 +11,23 @@ export interface DayBucket {
 }
 
 /** Return per-day totals for a user between two ISO dates (inclusive). */
-export function getDailyBuckets(userId: number, from: string, to: string): DayBucket[] {
-  const rows = db
-    .prepare(
-      `SELECT date(started_at) AS date, SUM(duration_minutes) AS total_minutes, COUNT(*) AS session_count
+export async function getDailyBuckets(userId: number, from: string, to: string): Promise<DayBucket[]> {
+  const result = await db.execute({
+    sql: `SELECT date(started_at) AS date, SUM(duration_minutes) AS total_minutes, COUNT(*) AS session_count
        FROM sessions WHERE user_id = ? AND date(started_at) BETWEEN ? AND ?
-       GROUP BY date(started_at) ORDER BY date(started_at)`
-    )
-    .all(userId, from, to) as unknown as DayBucket[];
-  return rows;
+       GROUP BY date(started_at) ORDER BY date(started_at)`,
+    args: [userId, from, to],
+  });
+  return result.rows as unknown as DayBucket[];
 }
 
 /** Current streak: consecutive days (ending today or yesterday) with >=1 session. */
-export function computeStreak(userId: number): number {
-  const rows = db
-    .prepare(`SELECT DISTINCT date(started_at) AS d FROM sessions WHERE user_id = ? ORDER BY d DESC`)
-    .all(userId) as { d: string }[];
+export async function computeStreak(userId: number): Promise<number> {
+  const result = await db.execute({
+    sql: `SELECT DISTINCT date(started_at) AS d FROM sessions WHERE user_id = ? ORDER BY d DESC`,
+    args: [userId],
+  });
+  const rows = result.rows as unknown as { d: string }[];
   if (rows.length === 0) return 0;
 
   const daySet = new Set(rows.map((r) => r.d));
@@ -51,14 +52,13 @@ export interface PeriodSummary {
   session_count: number;
 }
 
-export function summarize(userId: number, from: string, to: string): PeriodSummary {
-  const row = db
-    .prepare(
-      `SELECT COALESCE(SUM(duration_minutes),0) AS total_minutes, COUNT(*) AS session_count
-       FROM sessions WHERE user_id = ? AND date(started_at) BETWEEN ? AND ?`
-    )
-    .get(userId, from, to) as unknown as PeriodSummary;
-  return row;
+export async function summarize(userId: number, from: string, to: string): Promise<PeriodSummary> {
+  const result = await db.execute({
+    sql: `SELECT COALESCE(SUM(duration_minutes),0) AS total_minutes, COUNT(*) AS session_count
+       FROM sessions WHERE user_id = ? AND date(started_at) BETWEEN ? AND ?`,
+    args: [userId, from, to],
+  });
+  return result.rows[0] as unknown as PeriodSummary;
 }
 
 export function isoDateOffset(days: number): string {

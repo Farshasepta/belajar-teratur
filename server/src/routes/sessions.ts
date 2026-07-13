@@ -14,65 +14,70 @@ const sessionSchema = z.object({
   source: z.enum(["manual", "timer"]).default("manual"),
 });
 
-router.get("/", (req: AuthedRequest, res) => {
-  const rows = db
-    .prepare("SELECT id, topic, started_at, duration_minutes, source FROM sessions WHERE user_id = ? ORDER BY started_at DESC")
-    .all(req.userId!);
-  res.json({ sessions: rows });
+router.get("/", async (req: AuthedRequest, res) => {
+  const result = await db.execute({
+    sql: "SELECT id, topic, started_at, duration_minutes, source FROM sessions WHERE user_id = ? ORDER BY started_at DESC",
+    args: [req.userId!],
+  });
+  res.json({ sessions: result.rows });
 });
 
-router.get("/day/:date", (req: AuthedRequest, res) => {
+router.get("/day/:date", async (req: AuthedRequest, res) => {
   const date = req.params.date;
-  const rows = db
-    .prepare("SELECT id, topic, started_at, duration_minutes, source FROM sessions WHERE user_id = ? AND date(started_at) = ? ORDER BY started_at")
-    .all(req.userId!, date);
-  res.json({ sessions: rows });
+  const result = await db.execute({
+    sql: "SELECT id, topic, started_at, duration_minutes, source FROM sessions WHERE user_id = ? AND date(started_at) = ? ORDER BY started_at",
+    args: [req.userId!, date],
+  });
+  res.json({ sessions: result.rows });
 });
 
-router.post("/", (req: AuthedRequest, res) => {
+router.post("/", async (req: AuthedRequest, res) => {
   const parsed = sessionSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Data sesi tidak valid." });
   const { topic, started_at, duration_minutes, source } = parsed.data;
-  const info = db
-    .prepare("INSERT INTO sessions (user_id, topic, started_at, duration_minutes, source) VALUES (?, ?, ?, ?, ?)")
-    .run(req.userId!, topic, new Date(started_at).toISOString(), duration_minutes, source);
+  const info = await db.execute({
+    sql: "INSERT INTO sessions (user_id, topic, started_at, duration_minutes, source) VALUES (?, ?, ?, ?, ?)",
+    args: [req.userId!, topic, new Date(started_at).toISOString(), duration_minutes, source],
+  });
   res.status(201).json({ id: Number(info.lastInsertRowid) });
 });
 
-router.put("/:id", (req: AuthedRequest, res) => {
+router.put("/:id", async (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
   const parsed = sessionSchema.partial().safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Data sesi tidak valid." });
-  const existing = db.prepare("SELECT id FROM sessions WHERE id = ? AND user_id = ?").get(id, req.userId!);
-  if (!existing) return res.status(404).json({ error: "Sesi tidak ditemukan." });
+  const existing = await db.execute({ sql: "SELECT id FROM sessions WHERE id = ? AND user_id = ?", args: [id, req.userId!] });
+  if (existing.rows.length === 0) return res.status(404).json({ error: "Sesi tidak ditemukan." });
   const { topic, started_at, duration_minutes, source } = parsed.data;
-  db.prepare(
-    `UPDATE sessions SET
+  await db.execute({
+    sql: `UPDATE sessions SET
        topic = COALESCE(?, topic),
        started_at = COALESCE(?, started_at),
        duration_minutes = COALESCE(?, duration_minutes),
        source = COALESCE(?, source)
-     WHERE id = ? AND user_id = ?`
-  ).run(
-    topic ?? null,
-    started_at ? new Date(started_at).toISOString() : null,
-    duration_minutes ?? null,
-    source ?? null,
-    id,
-    req.userId!
-  );
+     WHERE id = ? AND user_id = ?`,
+    args: [
+      topic ?? null,
+      started_at ? new Date(started_at).toISOString() : null,
+      duration_minutes ?? null,
+      source ?? null,
+      id,
+      req.userId!,
+    ],
+  });
   res.json({ ok: true });
 });
 
-router.delete("/:id", (req: AuthedRequest, res) => {
+router.delete("/:id", async (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
-  const info = db.prepare("DELETE FROM sessions WHERE id = ? AND user_id = ?").run(id, req.userId!);
-  if (info.changes === 0) return res.status(404).json({ error: "Sesi tidak ditemukan." });
+  const info = await db.execute({ sql: "DELETE FROM sessions WHERE id = ? AND user_id = ?", args: [id, req.userId!] });
+  if (info.rowsAffected === 0) return res.status(404).json({ error: "Sesi tidak ditemukan." });
   res.json({ ok: true });
 });
 
-router.get("/streak", (req: AuthedRequest, res) => {
-  res.json({ streak: computeStreak(req.userId!) });
+router.get("/streak", async (req: AuthedRequest, res) => {
+  const streak = await computeStreak(req.userId!);
+  res.json({ streak });
 });
 
 export default router;
