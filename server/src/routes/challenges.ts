@@ -98,7 +98,7 @@ router.get("/", async (req: AuthedRequest, res) => {
     params.push(status);
   }
   sql += " ORDER BY uc.started_at DESC";
-  const result = await db.execute({ sql, args: params });
+  const result = await db.execute({ sql, args: params as (string | number)[] });
   const rows = result.rows as unknown as (ChallengeDef & { status: string; started_at: string })[];
   const enriched = [];
   for (const r of rows) {

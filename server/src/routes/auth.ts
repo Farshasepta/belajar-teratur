@@ -80,7 +80,7 @@ router.put("/me", authMiddleware, async (req: AuthedRequest, res) => {
   if (fields.length === 0) return res.status(400).json({ error: "Tidak ada data diubah." });
 
   values.push(userId);
-  await db.execute({ sql: `UPDATE users SET ${fields.join(", ")} WHERE id = ?`, args: values });
+  await db.execute({ sql: `UPDATE users SET ${fields.join(", ")} WHERE id = ?`, args: values as (string | number)[] });
   const result = await db.execute({ sql: "SELECT id, name, email, photo FROM users WHERE id = ?", args: [userId] });
   const user = result.rows[0] as unknown as { id: number; name: string; email: string; photo: string | null };
   res.json({ user });
