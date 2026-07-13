@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Card, Button, useToast } from "../components/ui";
 
@@ -41,6 +41,14 @@ export default function Timer() {
   const [cycles, setCycles] = useState(0);
   const intervalRef = useRef<number | null>(null);
   const startedAtRef = useRef<string | null>(null);
+  const startedAtRealRef = useRef<number>(0);
+  const totalSecondsRef = useRef<number>(25 * 60);
+  const completedRef = useRef(false);
+
+  const phaseRef = useRef<Phase>("focus");
+  const stateRef = useRef<State>("idle");
+  const focusModeRef = useRef(false);
+  const durationRef = useRef(25);
 
   useEffect(() => {
     api
@@ -49,55 +57,37 @@ export default function Timer() {
         setSettings(settings);
         setDuration(settings.focus_duration);
         setRemaining(settings.focus_duration * 60);
+        totalSecondsRef.current = settings.focus_duration * 60;
+        durationRef.current = settings.focus_duration;
       })
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (state !== "running") return;
-    intervalRef.current = window.setInterval(() => {
-      setRemaining((r) => {
-        if (r <= 1) {
-          handleComplete();
-          return 0;
-        }
-        return r - 1;
-      });
-    }, 1000);
-    return () => {
-      if (intervalRef.current) window.clearInterval(intervalRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state]);
+  useEffect(() => { phaseRef.current = phase; }, [phase]);
+  useEffect(() => { stateRef.current = state; }, [state]);
+  useEffect(() => { focusModeRef.current = focusMode; }, [focusMode]);
+  useEffect(() => { durationRef.current = duration; }, [duration]);
 
-  const start = () => {
-    if (state === "idle" || state === "done") {
-      if (remaining <= 0) {
-        setRemaining(duration * 60);
-      }
-      startedAtRef.current = new Date().toISOString();
-    }
-    setState("running");
-  };
-  const pause = () => setState("paused");
-  const stop = () => {
-    setState("idle");
-    setRemaining(duration * 60);
-    setPhase("focus");
-    startedAtRef.current = null;
-  };
-
-  const handleComplete = () => {
+  const handleComplete = useCallback(() => {
+    if (completedRef.current) return;
+    completedRef.current = true;
     setState("done");
     playSound();
-    if (intervalRef.current) window.clearInterval(intervalRef.current);
+    if (intervalRef.current) {
+      window.clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
 
-    if (phase === "focus") {
-      const minutes = focusMode ? settings.focus_duration : duration;
+    const currentPhase = phaseRef.current;
+    const currentFocusMode = focusModeRef.current;
+    const currentDuration = durationRef.current;
+
+    if (currentPhase === "focus") {
+      const minutes = currentFocusMode ? settings.focus_duration : currentDuration;
       const iso = startedAtRef.current || new Date().toISOString();
       api
         .post("/sessions", {
-          topic: topic.trim() || (focusMode ? "Fokus (Mode Fokus)" : "Sesi Timer"),
+          topic: topic.trim() || (currentFocusMode ? "Fokus (Mode Fokus)" : "Sesi Timer"),
           duration_minutes: minutes,
           started_at: iso,
           source: "timer",
@@ -106,21 +96,104 @@ export default function Timer() {
       notify("Sesi selesai! Waktu belajar tercatat.", toast);
     }
 
-    if (focusMode) {
-      if (phase === "focus") {
+    if (currentFocusMode) {
+      if (currentPhase === "focus") {
+        completedRef.current = false;
         setPhase("break");
         setRemaining(settings.break_duration * 60);
         setDuration(settings.break_duration);
+        durationRef.current = settings.break_duration;
+        totalSecondsRef.current = settings.break_duration * 60;
+        startedAtRealRef.current = Date.now();
         setState("running");
       } else {
+        completedRef.current = false;
         setPhase("focus");
         setRemaining(settings.focus_duration * 60);
         setDuration(settings.focus_duration);
+        durationRef.current = settings.focus_duration;
+        totalSecondsRef.current = settings.focus_duration * 60;
         setCycles((c) => c + 1);
         startedAtRef.current = new Date().toISOString();
+        startedAtRealRef.current = Date.now();
         setState("running");
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings, topic, toast]);
+
+  const handleCompleteRef = useRef(handleComplete);
+  useEffect(() => { handleCompleteRef.current = handleComplete; });
+
+  useEffect(() => {
+    if (state !== "running") {
+      if (intervalRef.current) {
+        window.clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+      return;
+    }
+
+    intervalRef.current = window.setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAtRealRef.current) / 1000);
+      const left = Math.max(0, totalSecondsRef.current - elapsed);
+      setRemaining(left);
+      if (left <= 0) {
+        handleCompleteRef.current();
+      }
+    }, 200);
+
+    return () => {
+      if (intervalRef.current) {
+        window.clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+    };
+  }, [state]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && stateRef.current === "running") {
+        const elapsed = Math.floor((Date.now() - startedAtRealRef.current) / 1000);
+        const left = Math.max(0, totalSecondsRef.current - elapsed);
+        setRemaining(left);
+        if (left <= 0) {
+          handleCompleteRef.current();
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+
+  const start = () => {
+    if (state === "idle" || state === "done") {
+      const newRemaining = remaining > 0
+        ? remaining
+        : (focusMode ? settings.focus_duration : duration) * 60;
+      if (remaining <= 0) setRemaining(newRemaining);
+      totalSecondsRef.current = newRemaining;
+      startedAtRef.current = new Date().toISOString();
+      startedAtRealRef.current = Date.now();
+      completedRef.current = false;
+    } else if (state === "paused") {
+      const alreadyElapsed = totalSecondsRef.current - remaining;
+      startedAtRealRef.current = Date.now() - alreadyElapsed * 1000;
+    }
+    setState("running");
+  };
+
+  const pause = () => setState("paused");
+
+  const stop = () => {
+    setState("idle");
+    const dur = focusMode ? settings.focus_duration : duration;
+    setRemaining(dur * 60);
+    totalSecondsRef.current = dur * 60;
+    setPhase("focus");
+    startedAtRef.current = null;
+    startedAtRealRef.current = 0;
+    completedRef.current = false;
   };
 
   const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
@@ -174,6 +247,8 @@ export default function Timer() {
               const v = Number(e.target.value);
               setDuration(v);
               setRemaining(v * 60);
+              totalSecondsRef.current = v * 60;
+              durationRef.current = v;
             }}
             className="w-full"
           />
@@ -189,7 +264,9 @@ export default function Timer() {
               setFocusMode(e.target.checked);
               setPhase("focus");
               setDuration(settings.focus_duration);
+              durationRef.current = settings.focus_duration;
               setRemaining(settings.focus_duration * 60);
+              totalSecondsRef.current = settings.focus_duration * 60;
             }}
             className="h-5 w-5"
           />
