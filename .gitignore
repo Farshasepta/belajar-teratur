@@ -4,3 +4,4 @@ server/data/
 .env
 .DS_Store
 dist/
+.commandcode/
